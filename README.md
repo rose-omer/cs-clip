@@ -149,6 +149,9 @@ CS2'ye dokunmadan, oynarken kaydeder. FACEIT kapatılmaz, CS Demo Manager ve Pos
 Nasıl çalışır:
 - Görüntü: FFmpeg `ddagrab` (Windows Desktop Duplication) + NVENC. Oyun sürecine enjeksiyon yoktur.
   Kodlama ekran kartının ayrı yongasında yapılır.
+- Ses: yalnız CS2'nin çaldığı ses, Windows'un süreç loopback'iyle (WASAPI) alınır; ek program ya da sürücü gerekmez.
+  Discord, müzik ve bildirimler girmez; oyun içi sesli sohbet girer (CS2 çalar). Ses görüntüyle aynı duvar saatini
+  taşır, klipler sesli kesilir. CS2 açık değilse ya da ses alınamazsa kayıt sessiz sürer ve uyarı yazılır.
 - Zaman: CS2'nin resmi GSI'si her round'un başladığı anı `127.0.0.1:8770` adresine bildirir. Her kare kendi duvar
   saatini taşır. Round başlangıcı demodaki `round_freeze_end` tick'iyle eşlenir.
 - Eşleme: demoya uyan kayıt, ardışık round sürelerinin karşılaştırılmasıyla bulunur (en az 3 round, ortanca fark
@@ -160,11 +163,12 @@ Nasıl çalışır:
 | `canli_port` | 8770 | GSI portu; değişirse `canli.bat kur` yeniden çalıştırılır. Başka süreç tutuyorsa açılmaz |
 | `canli_fps` | 60 | Kayıt kare hızı (oyun FPS'inden bağımsız) |
 | `canli_kodlayici` | `h264_nvenc` | `hevc_nvenc` / `av1_nvenc` de olur |
-| `canli_ses` | boş | DirectShow ses cihazı (ör. Stereo Mix; tırnak gerekmez); boşsa sessiz |
+| `canli_oyun_sesi` | açık | CS2'nin sesini kayda ekler (yalnız oyunun sesi) |
+| `canli_ses` | boş | Ek DirectShow ses cihazı (ör. mikrofon; tırnak gerekmez). Oyun sesi açıksa ikinci ses izi olur |
 
 Sınırlar:
 - Görüntü yalnız kaydı yapanın gözünden. Başka oyuncunun gözü için CSDM kaydı gerekir.
-- Uygulama açıkken oynanan maçlar kaydedilir. Ses için bir loopback cihazı gerekir.
+- Uygulama açıkken oynanan maçlar kaydedilir. Oyun sesi Windows 10 2004 ve sonrası gerektirir.
 - Kesim yeniden kodlama yapmaz: klip en fazla 1 sn erken başlar (anahtar kare saniyede bir).
 - Maç başına geçici olarak birkaç GB disk kullanılır. Ham kayıt şimdilik elle silinir.
 
@@ -272,6 +276,7 @@ Bağlam ölçütleri (kartta etiket olarak görünür, klip adına girmez):
 | `config.py` | `ayarlar.json` okur, doğrular, yazar |
 | `araclar/` | Hız ölçüm ve deneme script'leri, CSDM ayar şablonu |
 | `canli.py`, `canli.bat`, `gsi.py` | Canlı kayıt: GSI dinleyici, ekran kaydı, demoyla eşleme ve kesim |
+| `oyunsesi.py` | Canlı kayıt: CS2'nin sesini yakalar (WASAPI süreç loopback'i) ve ffmpeg'e boruyla verir |
 | `analiz_derin.py` | Isı haritası konumları, utility ve nişan metrikleri (`stats.json` içindeki `derin`) |
 | `tasarimlar/` | Arayüz tasarım taslakları |
 | `docs/` | Ekran görüntüleri |

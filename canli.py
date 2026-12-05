@@ -3,6 +3,7 @@
 CS2'ye dokunulmaz. FACEIT açık kalabilir:
 - Görüntü: FFmpeg `ddagrab` (Windows Desktop Duplication) + NVENC. Oyun sürecine enjeksiyon yok,
   kodlama ekran kartının ayrı yongasında yapılır.
+- Ses: yalnız CS2'nin çaldığı ses (oyunsesi.py, Windows süreç loopback'i); Discord ve müzik girmez.
 - Zaman: CS2'nin resmi GSI'si her round'un başladığı anı bildirir (gsi.py). Bu an demodaki
   `round_freeze_end` tick'iyle eşlenir; böylece demodaki her tick'in videodaki saniyesi bilinir.
 
@@ -28,6 +29,7 @@ from pathlib import Path
 
 import gsi
 import otomatik
+import oyunsesi
 from analyze import analyze_player
 from config import CANLI_KODLAYICILAR, load_config
 from demofile import find_csgo_dir, open_demo
@@ -51,8 +53,12 @@ SURUM = 1
 
 # --- kayıt ---
 
-def kayit_komutu(ffmpeg: Path, cikti: Path, fps: int = 60, kodlayici: str = "h264_nvenc", ses: str = "") -> list[str]:
-    """Ana ekranı kaydeden ffmpeg komutu. ses: DirectShow ses cihazı adı (boşsa sessiz).
+def kayit_komutu(ffmpeg: Path, cikti: Path, fps: int = 60, kodlayici: str = "h264_nvenc", ses: str = "",
+                 oyun_sesi: tuple[float, str] | None = None) -> list[str]:
+    """Ana ekranı kaydeden ffmpeg komutu. ses: DirectShow ses cihazı adı (boşsa yok).
+
+    oyun_sesi: (akışın ilk örneğinin duvar saati, boru adı). CS2'nin sesi adlandırılmış borudan ham PCM gelir
+    (oyunsesi.py); stdin kapatmak ("q") için boş kalır.
 
     Her kare geldiği anın duvar saatini taşır (-use_wallclock_as_timestamps + -copyts): videonun başlangıç
     saati dosyanın kendisinden okunur (video_baslangici), tahmin gerekmez.
@@ -62,26 +68,43 @@ def kayit_komutu(ffmpeg: Path, cikti: Path, fps: int = 60, kodlayici: str = "h26
     saat = ["-use_wallclock_as_timestamps", "1"]
     cmd = [str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostats",
            *saat, "-f", "lavfi", "-i", f"ddagrab=output_idx=0:framerate={fps}:draw_mouse=0"]
+    eslemeler = ["-map", "0:v"]
+    if oyun_sesi is not None:
+        baslangic, boru = oyun_sesi
+        cmd += ["-f", "s16le", "-ar", str(oyunsesi.HIZ), "-ac", str(oyunsesi.KANAL), "-i", boru]
+        # Ham PCM'de -itsoffset işlemez: zaman damgası örnek sayısından verilir (akış boşluksuz; n. örnek = baş + n/hız).
+        eslemeler += ["-map", "1:a", "-filter:a:0", f"asetpts=N/SR/TB+{baslangic:.6f}/TB"]
     if ses:
         cmd += [*saat, "-f", "dshow", "-i", f"audio={ses}"]
-    cmd += ["-copyts", "-c:v", kodlayici, *KALITE, "-g", str(fps)]
-    if ses:
+        eslemeler += ["-map", f"{2 if oyun_sesi is not None else 1}:a"]  # oyun sesi varsa ikinci ses izi
+    cmd += [*eslemeler, "-copyts", "-c:v", kodlayici, *KALITE, "-g", str(fps)]
+    if ses or oyun_sesi is not None:
         cmd += ["-c:a", "aac", "-b:a", "160k"]
     return cmd + ["-f", "matroska", str(cikti)]
 
 
 START_RE = re.compile(r"start: (\d+\.\d+)")
+FRAMECRC_TB = re.compile(r"^#tb 0: (\d+)/(\d+)", re.MULTILINE)
+FRAMECRC_PAKET = re.compile(r"^0,\s*-?\d+,\s*(-?\d+),", re.MULTILINE)  # akış, dts, pts: pts alınır
 
 
 def video_baslangici(ffmpeg: Path, video: Path, calistir=subprocess.run) -> float | None:
-    """Kaydın ilk karesinin duvar saati (time.time() cinsinden); okunamazsa None."""
+    """Kaydın ilk görüntü karesinin duvar saati (time.time() cinsinden); okunamazsa None.
+
+    Dosyanın başlangıcı değil görüntününki: oyun sesi görüntüden biraz önce başlar.
+    """
     try:
-        r = calistir([str(ffmpeg), "-hide_banner", "-i", str(video)], capture_output=True, text=True,
+        r = calistir([str(ffmpeg), "-hide_banner", "-copyts", "-i", str(video), "-map", "0:v:0", "-c", "copy",
+                      "-frames:v", "1", "-f", "framecrc", "-"], capture_output=True, text=True,
                      encoding="utf-8", errors="replace")
     except OSError:
         return None
-    m = START_RE.search(r.stderr or "")
-    deger = float(m.group(1)) if m else 0.0
+    tb, paket = FRAMECRC_TB.search(getattr(r, "stdout", "") or ""), FRAMECRC_PAKET.search(getattr(r, "stdout", "") or "")
+    if tb and paket:
+        deger = int(paket.group(1)) * int(tb.group(1)) / int(tb.group(2))
+    else:  # eski yol: dosyanın başlangıcı (yalnız görüntü varken aynı şey)
+        m = START_RE.search(r.stderr or "")
+        deger = float(m.group(1)) if m else 0.0
     return deger if deger > 1e9 else None  # 1e9: 2001 sonrası; değilse duvar saati değil
 
 
@@ -113,10 +136,12 @@ class Kaydedici:
     """Tek ffmpeg kaydını ve oturum dosyasını yönetir. Aynı anda tek kayıt."""
 
     def __init__(self, ffmpeg: Path, klasor: Path, fps: int = 60, kodlayici: str = "h264_nvenc", ses: str = "",
-                 popen=subprocess.Popen, saat=time.time, baslangic_oku=video_baslangici):
+                 popen=subprocess.Popen, saat=time.time, baslangic_oku=video_baslangici, oyun_sesi=None):
+        """oyun_sesi: CS2'nin sesini yakalamaya başlayan işlev (oyunsesi.oyun_sesini_ac); None = oyun sesi yok."""
         self.ffmpeg, self.klasor, self.fps, self.kodlayici, self.ses = ffmpeg, Path(klasor), fps, kodlayici, ses
-        self.popen, self.saat, self.baslangic_oku = popen, saat, baslangic_oku
+        self.popen, self.saat, self.baslangic_oku, self.oyun_sesi = popen, saat, baslangic_oku, oyun_sesi
         self.surec = None
+        self.ses_akisi = None  # süren kaydın oyun sesi yakalayıcısı (yoksa None)
         self.oturum: dict = {}
         self.dosya: Path | None = None
         self.basarisiz = False  # ffmpeg bu maçta kendiliğinden kapandı: maç bitene kadar yeniden denenmez
@@ -173,14 +198,36 @@ class Kaydedici:
         video, self.dosya = self.klasor / f"{ad}.mkv", self.klasor / f"{ad}.json"
         self.oturum = {"surum": SURUM, "video": video.name, "harita": harita, "steamid": steamid,
                        "baslangic": self.saat(), "video_baslangic": None, "bitis": None, "roundlar": {}}
+        sesli = self._oyun_sesini_ac()
+        if sesli is not None:  # dosyanın başı sesin başı: kesimde görüntüyle arasındaki fark düşülür
+            self.oturum["ses_baslangic"] = sesli.baslangic
         oturum_yaz(self.dosya, self.oturum)
         # ffmpeg hataları dosyaya: boru dolarsa ffmpeg takılır.
         with open(self.dosya.with_suffix(".log"), "w", encoding="utf-8") as gunluk:
-            self.surec = self.popen(kayit_komutu(self.ffmpeg, video, self.fps, self.kodlayici, self.ses),
-                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=gunluk,
-                                    text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        print(f"Kayıt başladı: {video}")
+            komut = kayit_komutu(self.ffmpeg, video, self.fps, self.kodlayici, self.ses,
+                                 (sesli.baslangic, sesli.boru.ad) if sesli is not None else None)
+            try:
+                self.surec = self.popen(komut, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=gunluk,
+                                        text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except BaseException:
+                if sesli is not None:
+                    sesli.durdur()
+                raise
+        if sesli is not None:
+            sesli.yaz()
+        self.ses_akisi = sesli
+        print(f"Kayıt başladı: {video}" + (" (oyun sesiyle)" if sesli is not None else ""))
         return self.dosya
+
+    def _oyun_sesini_ac(self):
+        """Oyun sesi yakalayıcısını açar; açılamazsa uyarıp sessiz kayda düşer (kayıt yine başlar)."""
+        if self.oyun_sesi is None:
+            return None
+        try:
+            return self.oyun_sesi()
+        except OSError as e:
+            print(f"  ! Oyun sesi alınamadı ({e}); kayıt sessiz.")
+            return None
 
     def round_basladi(self, no: int, zaman: float) -> None:
         with self.kilit:
@@ -200,6 +247,9 @@ class Kaydedici:
             if surec is None or surec.poll() is None:
                 return False
             self.surec, dosya, oturum = None, self.dosya, self.oturum
+            if self.ses_akisi is not None:
+                self.ses_akisi.durdur()
+                self.ses_akisi = None
             self.basarisiz = True
             oturum["bitis"] = self.saat()
             oturum_yaz(dosya, oturum)
@@ -225,11 +275,12 @@ class Kaydedici:
         self._bekleyeni_iptal()
         # Yerel kopyalar: ffmpeg beklenirken yeni maç başlarsa self.dosya / self.oturum değişir.
         surec, self.surec, dosya, oturum = self.surec, None, self.dosya, self.oturum
+        ses, self.ses_akisi = self.ses_akisi, None
         oturum["bitis"] = self.saat()
         oturum_yaz(dosya, oturum)
-        return surec, dosya, oturum
+        return surec, dosya, oturum, ses
 
-    def _kapat(self, surec, dosya: Path, oturum: dict) -> None:
+    def _kapat(self, surec, dosya: Path, oturum: dict, ses=None) -> None:
         """Ayrılmış kaydın ffmpeg'ini düzgün kapatır ve videonun başlangıç saatini yazar."""
         try:
             surec.stdin.write("q")  # ffmpeg'i düzgün kapatır; mkv yarıda kesilse de okunur
@@ -237,6 +288,8 @@ class Kaydedici:
             surec.wait(timeout=15)
         except (OSError, ValueError, subprocess.TimeoutExpired):
             surec.kill()
+        if ses is not None:
+            ses.durdur()  # ffmpeg kapandı: ses borusu ve yakalama da kapanır
         video = dosya.with_name(oturum["video"])
         oturum["video_baslangic"] = self.baslangic_oku(self.ffmpeg, video)
         oturum_yaz(dosya, oturum)
@@ -264,7 +317,7 @@ def izle(cfg: dict, ffmpeg: Path, csgo_dir: Path, sure: float = 0) -> None:
     if token is None:
         raise SystemExit(f"GSI dosyası yok: {gsi.cfg_yolu(csgo_dir)}. Önce: python canli.py kur")
     kaydedici = Kaydedici(ffmpeg, Path(cfg["canli_klasoru"]), cfg["canli_fps"], cfg["canli_kodlayici"],
-                          cfg["canli_ses"])
+                          cfg["canli_ses"], oyun_sesi=oyunsesi.oyun_sesini_ac if cfg["canli_oyun_sesi"] else None)
     izleyici = gsi.Izleyici()
     try:
         srv = gsi.sunucu(cfg["canli_port"], token, izleyici, lambda o: olay_isle(o, kaydedici))
@@ -381,6 +434,28 @@ def video_araliklari(h: dict, oturum: dict, demo_roundlari: dict[int, int]) -> l
     return out
 
 
+def dosya_baslangici(ffmpeg: Path, video: Path, calistir=subprocess.run) -> float | None:
+    """Dosyanın başlangıcı (en erken akış; duvar saati); okunamazsa None."""
+    try:
+        r = calistir([str(ffmpeg), "-hide_banner", "-i", str(video)], capture_output=True, text=True,
+                     encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    m = START_RE.search(getattr(r, "stderr", "") or "")
+    return float(m.group(1)) if m and float(m.group(1)) > 1e9 else None
+
+
+def ses_kaymasi(ffmpeg: Path, ham: Path, oturum: dict, calistir=subprocess.run) -> float:
+    """Görüntünün dosya başından kaç sn sonra başladığı. ffmpeg -ss dosyanın başından sayar; oyun sesi
+    kayıtta görüntüden önce başlar (dosyanın başı sesin başı), aradaki fark kesim saniyelerine eklenir."""
+    if oturum.get("ses_baslangic") is None or oturum.get("video_baslangic") is None:
+        return 0.0  # yalnız görüntü: dosyanın başı görüntünün başı
+    bas = dosya_baslangici(ffmpeg, ham, calistir)
+    if bas is None:
+        bas = oturum["ses_baslangic"]
+    return max(0.0, oturum["video_baslangic"] - bas)
+
+
 def kesim_komutu(ffmpeg: Path, ham: Path, bas: float, bit: float, cikti: Path) -> list[str]:
     """Yeniden kodlamadan kesim; başlangıç önceki anahtar kareye (en fazla 1 sn) yuvarlanır."""
     return [str(ffmpeg), "-y", "-loglevel", "error", "-ss", f"{bas:.3f}", "-i", str(ham), "-t", f"{bit - bas:.3f}",
@@ -426,6 +501,7 @@ def kes(demo_yolu: Path, cfg: dict, ffmpeg: Path, oturum_dosyasi: Path | None = 
         oturum["video_baslangic"] = video_baslangici(ffmpeg, ham)
         if oturum["video_baslangic"] is None:
             raise SystemExit(f"Kaydın başlangıç saati okunamadı: {ham}")
+    kayma = ses_kaymasi(ffmpeg, ham, oturum, calistir)
     fark, n = uyum(oturum["roundlar"], demo_roundlari)
     print(f"Kayıt: {kaynak.name} ({n} round karşılaştırıldı, fark {fark:.2f} sn)")
 
@@ -454,7 +530,7 @@ def kes(demo_yolu: Path, cfg: dict, ffmpeg: Path, oturum_dosyasi: Path | None = 
         cikti_klasoru.mkdir(parents=True, exist_ok=True)
         parcalar = [hedef.with_name(f"{hedef.stem}.parca{i}.mp4") for i in range(len(araliklar))]
         for (a, b), p in zip(araliklar, parcalar):
-            calistir(kesim_komutu(ffmpeg, ham, a, b, p), check=True)
+            calistir(kesim_komutu(ffmpeg, ham, a + kayma, b + kayma, p), check=True)
         yazilan.append(join_parts(parcalar, hedef, ffmpeg))
         print(f"  -> {hedef.name} (kayıttan kesildi)")  # arayüz yazılan klipleri '->' ile sayar
     return yazilan

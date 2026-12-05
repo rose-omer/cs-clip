@@ -27,7 +27,8 @@ DEFAULTS = {
     "canli_port": 8770,  # CS2 GSI'nin durum gönderdiği yerel port (yalnız 127.0.0.1)
     "canli_fps": 60,  # kayıt kare hızı; oyun FPS'inden bağımsız
     "canli_kodlayici": "h264_nvenc",  # h264_nvenc | hevc_nvenc | av1_nvenc
-    "canli_ses": "",  # DirectShow ses cihazı (ör. "Stereo Mix (Realtek(R) Audio)"); boşsa sessiz
+    "canli_oyun_sesi": True,  # canlı kayda CS2'nin sesi (yalnız oyunun sesi; Discord/müzik girmez)
+    "canli_ses": "",  # ek DirectShow ses cihazı (ör. mikrofon); boşsa yok
 }
 
 # OBS/netcon dönemi ayarları: eski ayarlar.json bozulmasın diye yok sayılır.
@@ -65,7 +66,7 @@ CHOICES = {  # alan: olabilecek değerler
 TEXTS = {"faceit_api_anahtari": 200, "faceit_kullanici": 64, "canli_ses": 200}  # alan: en çok uzunluk
 CRF_RANGE = (14, 35)  # kayit_crf: 0 (CSDM'in ayarı) ya da bu aralık
 FOLDERS = {"cikti_klasoru": "Klip klasörü", "canli_klasoru": "Canlı kayıt klasörü"}  # boş olamaz, oluşturulabilir
-BOOLS = ("temiz_hud", "montaj")
+BOOLS = ("temiz_hud", "montaj", "canli_oyun_sesi")
 DIRS = ("csgo_klasoru", "pg_veri_klasoru")  # boş olabilir; doluysa var olmalı
 FILES = ("csdm_yolu", "ffmpeg_yolu")
 MAX_DEMO_FOLDERS = 20

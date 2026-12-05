@@ -36,7 +36,8 @@
       { k: 'canli_kodlayici', etiket: 'Kodlayıcı', tur: 'secim', secenekler: [['h264_nvenc', 'H.264 (NVENC)'], ['hevc_nvenc', 'HEVC (NVENC)'], ['av1_nvenc', 'AV1 (NVENC, RTX 40 ve sonrası)']] },
       { k: 'canli_fps', etiket: 'Kare hızı', tur: 'sayi', min: 10, max: 240, adim: 1, ipucu: 'Oyunun FPS\'inden bağımsız; 60 yeterli.' },
       { k: 'canli_port', etiket: 'GSI portu', tur: 'sayi', min: 1024, max: 65535, adim: 1, ipucu: 'Değişirse "canli.bat kur" yeniden çalıştırılmalı.' },
-      { k: 'canli_ses', etiket: 'Ses cihazı', tur: 'metin', yerTutucu: 'Boş: sessiz', ipucu: 'DirectShow cihaz adı, ör. "Stereo Mix (Realtek(R) Audio)".' },
+      { k: 'canli_oyun_sesi', etiket: 'Oyun sesi', tur: 'acik', ipucu: 'Yalnız CS2''nin sesi kaydedilir; Discord ve müzik girmez. Oyun içi sesli sohbet girer.' },
+      { k: 'canli_ses', etiket: 'Ek ses cihazı', tur: 'metin', yerTutucu: 'Boş: yok', ipucu: 'Mikrofon gibi bir DirectShow cihazı; oyun sesi açıksa ikinci ses izi olur.' },
     ] },
     { no: '07', baslik: 'Araç yolları', ek: 'Boş bırakılırsa kendiliğinden bulunur', gelismis: true, alanlar: [
       { k: 'csdm_yolu', etiket: 'CS Demo Manager (csdm.cmd)', tur: 'yol', yerTutucu: 'Boş: %LOCALAPPDATA%\\Programs\\cs-demo-manager\\csdm.cmd' },
@@ -52,7 +53,7 @@
     ayarlar: { oyuncu: 'DuranEnnmi', min_skor: 3, mac_basi_en_fazla: 0, once_sn: 3, sonra_sn: 2, temiz_hud: true, montaj: true,
       cikti_klasoru: 'klipler', csgo_klasoru: '', csdm_yolu: '', ffmpeg_yolu: '', pg_veri_klasoru: '', demo_klasorleri: [],
       kayit_cozunurluk: '', kayit_crf: 0, kayit_sistemi: 'CS', otomatik_bekle_sn: 120, faceit_api_anahtari: '', faceit_kullanici: '',
-      canli_klasoru: 'kayitlar', canli_port: 8770, canli_fps: 60, canli_kodlayici: 'h264_nvenc', canli_ses: '' },
+      canli_klasoru: 'kayitlar', canli_port: 8770, canli_fps: 60, canli_kodlayici: 'h264_nvenc', canli_oyun_sesi: true, canli_ses: '' },
     dosya: 'ayarlar.json (örnek)',
   };
   ORNEK.varsayilan = { ...ORNEK.ayarlar };

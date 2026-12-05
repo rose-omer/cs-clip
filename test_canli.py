@@ -30,9 +30,21 @@ def test_kayit_komutu_bilinmeyen_kodlayici():
         canli.kayit_komutu(Path("ffmpeg"), Path("a.mkv"), kodlayici="libx264")
 
 
+def test_kayit_komutu_oyun_sesi():
+    cmd = canli.kayit_komutu(Path("ffmpeg"), Path("a.mkv"), oyun_sesi=(1795521864.25, r"\\.\pipe\ses"))
+    i = cmd.index(r"\\.\pipe\ses")
+    assert cmd[i - 6:i] == ["s16le", "-ar", "48000", "-ac", "2", "-i"]
+    # ham PCM'e zaman damgası örnek sayısından: n. örnek = başlangıç + n/hız
+    assert cmd[cmd.index("-filter:a:0") + 1] == "asetpts=N/SR/TB+1795521864.250000/TB"
+    assert " ".join(cmd).count("-map") == 2 and "1:a" in cmd and "aac" in cmd
+    assert "-shortest" not in cmd and cmd[-3:] == ["-f", "matroska", "a.mkv"]  # kapatma yine stdin'e "q"
+    iki = canli.kayit_komutu(Path("ffmpeg"), Path("a.mkv"), ses="Mikrofon", oyun_sesi=(1.0, "boru"))
+    assert "2:a" in iki and "audio=Mikrofon" in iki  # mikrofon ikinci ses izi
+
+
 class Sonuc:
-    def __init__(self, stderr):
-        self.stderr = stderr
+    def __init__(self, stderr, stdout=""):
+        self.stderr, self.stdout = stderr, stdout
 
 
 @pytest.mark.parametrize("cikti,beklenen", [
@@ -41,6 +53,19 @@ class Sonuc:
     ("Error opening input file", None)])
 def test_video_baslangici(cikti, beklenen):
     assert canli.video_baslangici(Path("ffmpeg"), Path("a.mkv"), calistir=lambda *a, **k: Sonuc(cikti)) == beklenen
+
+
+def test_video_baslangici_goruntu_izinden():
+    # Ses görüntüden önce başlar: dosyanın başı değil, ilk görüntü karesinin pts'i (dts değil) alınır.
+    framecrc = "#tb 0: 1/1000\n#media_type 0: video\n0, 1796490589817, 1796490589850,       33,   123, 0xab\n"
+    r = Sonuc("  Duration: N/A, start: 1796490588.819000, bitrate: N/A", framecrc)
+    assert canli.video_baslangici(Path("ffmpeg"), Path("a.mkv"), calistir=lambda *a, **k: r) == 1796490589.85
+
+
+def test_dosya_baslangici():
+    r = Sonuc("  Duration: N/A, start: 1796490588.819000, bitrate: N/A")
+    assert canli.dosya_baslangici(Path("ffmpeg"), Path("a.mkv"), lambda *a, **k: r) == 1796490588.819
+    assert canli.dosya_baslangici(Path("ffmpeg"), Path("a.mkv"), lambda *a, **k: Sonuc("hata")) is None
 
 
 DEMO = {1: 1000, 2: 1000 + 90 * TICKRATE, 3: 1000 + 200 * TICKRATE, 4: 1000 + 290 * TICKRATE}
@@ -143,6 +168,61 @@ def test_kaydedici_round_ve_durdurma(tmp_path):
     assert canli.oturum_oku(f)["roundlar"].keys() == {1}
 
 
+class SahteSes:
+    def __init__(self):
+        self.baslangic = 99.5
+        self.boru = type("B", (), {"ad": r"\\.\pipe\deneme"})()
+        self.olaylar = []
+
+    def yaz(self):
+        self.olaylar.append("yaz")
+
+    def durdur(self):
+        self.olaylar.append("durdur")
+
+
+def test_kaydedici_oyun_sesiyle(tmp_path):
+    surec, ses = SahteSurec(), SahteSes()
+
+    def popen(cmd, **k):
+        surec.komut, surec.text = cmd, k.get("text")
+        assert ses.olaylar == []  # ffmpeg boruyu açmadan yazıcı başlamaz (boru önce var olmalı)
+        return surec
+
+    k = canli.Kaydedici(Path("ffmpeg"), tmp_path, popen=popen, saat=iter([100.0, 200.0]).__next__,
+                        baslangic_oku=lambda *a: 100.25, oyun_sesi=lambda: ses)
+    f = k.baslat("de_dust2", "765")
+    assert ses.olaylar == ["yaz"] and r"\\.\pipe\deneme" in surec.komut and surec.text is True
+    assert canli.oturum_oku(f)["ses_baslangic"] == 99.5
+    k.durdur()
+    # önce ffmpeg "q" ile kapanır, sonra ses
+    assert surec.stdin.getvalue() == "q" and ses.olaylar == ["yaz", "durdur"]
+
+
+def test_kaydedici_oyun_sesi_acilamazsa_sessiz_kaydeder(tmp_path, capsys):
+    surec = SahteSurec()
+
+    def ac():
+        raise OSError("cs2.exe çalışmıyor")
+
+    def popen(cmd, **_):
+        surec.komut = cmd
+        return surec
+
+    k = canli.Kaydedici(Path("ffmpeg"), tmp_path, popen=popen, oyun_sesi=ac)
+    f = k.baslat("de_dust2", "765")
+    assert k.aktif and "s16le" not in surec.komut and "ses_baslangic" not in canli.oturum_oku(f)
+    assert "Oyun sesi alınamadı (cs2.exe çalışmıyor)" in capsys.readouterr().out
+
+
+def test_kaydedici_ffmpeg_kapanirsa_ses_de_durur(tmp_path):
+    surec, ses = SahteSurec(), SahteSes()
+    k = canli.Kaydedici(Path("ffmpeg"), tmp_path, popen=lambda cmd, **_: surec, oyun_sesi=lambda: ses)
+    k.baslat("de_dust2", "765")
+    surec.returncode = 1
+    assert k.denetle() and ses.olaylar == ["yaz", "durdur"] and k.ses_akisi is None
+
+
 def test_kes_eslesen_kayittan_keser(tmp_path, monkeypatch):
     kayitlar, klipler = tmp_path / "kayitlar", tmp_path / "klipler"
     kayitlar.mkdir()
@@ -175,6 +255,27 @@ def test_kes_eslesen_kayittan_keser(tmp_path, monkeypatch):
     assert cmd[cmd.index("-ss") + 1] == "117.000" and cmd[cmd.index("-t") + 1] == "5.000"
     assert cmd[cmd.index("-i") + 1] == str(kayitlar / "m.mkv")
     assert canli.kes(demo, cfg, Path("ffmpeg"), calistir=calistir) == []  # zaten var
+
+    # Oyun sesli kayıt: dosya sesle (görüntüden 1 sn önce) başlar; -ss dosyanın başından sayar.
+    canli.oturum_yaz(kayitlar / "m.json", oturum(video="m.mkv", ses_baslangic=489.0))
+    (klipler / "dust2_abcdef12_R02_3K_ak47.mp4").unlink()
+    komutlar.clear()
+
+    def calistir_sesli(cmd, check=False, **_):
+        if "-ss" not in cmd:  # dosya başlangıcı sorusu: okunamadı -> oturumdaki ses başlangıcı
+            return Sonuc("")
+        return calistir(cmd, check)
+
+    canli.kes(demo, cfg, Path("ffmpeg"), calistir=calistir_sesli)
+    assert komutlar[0][komutlar[0].index("-ss") + 1] == "118.000"
+
+
+def test_ses_kaymasi():
+    sesli = {"video_baslangic": 1795521865.0, "ses_baslangic": 1795521864.0}
+    dosya = lambda *a, **k: Sonuc("  Duration: N/A, start: 1795521863.979000, bitrate: N/A")  # noqa: E731
+    assert canli.ses_kaymasi(Path("ffmpeg"), Path("a.mkv"), sesli, dosya) == pytest.approx(1.021)
+    assert canli.ses_kaymasi(Path("ffmpeg"), Path("a.mkv"), sesli, lambda *a, **k: Sonuc("")) == pytest.approx(1.0)
+    assert canli.ses_kaymasi(Path("ffmpeg"), Path("a.mkv"), {"video_baslangic": 5.0}, dosya) == 0.0  # yalnız görüntü
 
 
 def test_kes_uyan_kayit_yoksa_hata(tmp_path, monkeypatch):
