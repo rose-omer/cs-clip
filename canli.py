@@ -28,7 +28,7 @@ from pathlib import Path
 
 import gsi
 import otomatik
-from analyze import analyze_player, player_tag
+from analyze import analyze_player
 from config import CANLI_KODLAYICILAR, load_config
 from demofile import find_csgo_dir, open_demo
 from highlights import TICKRATE
@@ -431,7 +431,9 @@ def kes(demo_yolu: Path, cfg: dict, ffmpeg: Path, oturum_dosyasi: Path | None = 
 
     # Görüntü kaydı yapanın gözünden: oyuncu GSI'deki SteamID.
     r = analyze_player(demo, oturum["steamid"], cfg["once_sn"], cfg["sonra_sn"], default=cfg["oyuncu"])
-    etiket = "" if r["varsayilan"] else player_tag(r["ad"], r["steamid"])
+    # Kayıt bu bilgisayarın sahibinin ekranı: oyuncu etiketi yok. Adı demoda başka olabilir (Valve maçında Steam adı,
+    # FACEIT'te FACEIT adı); ayardaki ad tutmasa da klip "başka oyuncunun" sayılmasın.
+    etiket = ""
     klipler = select_clips(r["highlights"], cfg["min_skor"], cfg["mac_basi_en_fazla"] if en_iyi is None else en_iyi)
     cikti_klasoru = Path(cfg["cikti_klasoru"])
     onek = clip_prefix(harita, demo)
