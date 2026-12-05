@@ -20,7 +20,9 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(arayuz, "UPLOADS", tmp_path / "demos")
     monkeypatch.setattr(arayuz, "WEB", web)
     (web / "index.html").write_text("<h1>ok</h1>", encoding="utf-8")
-    cfg = {**DEFAULTS, "demo_klasorleri": [str(demos)], "cikti_klasoru": str(clips)}
+    # canli_klasoru: canli.bat açıkken gerçek kayitlar/ klasöründe kayıt olabilir; testler ona bakmasın
+    cfg = {**DEFAULTS, "demo_klasorleri": [str(demos)], "cikti_klasoru": str(clips),
+           "canli_klasoru": str(tmp_path / "kayitlar")}
     a = arayuz.App(cfg)
     a.out_dir = clips
     a.kilit, a.oto_dosya = tmp_path / "kayit.kilit", tmp_path / "otomatik.json"

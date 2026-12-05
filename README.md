@@ -138,7 +138,9 @@ CS2'ye dokunmadan, oynarken kaydeder. FACEIT kapatılmaz, CS Demo Manager ve Pos
      yazılır; o maç yeniden denenmez.
    - CSDM ile demo kaydı sürerken (arayüz, otomatik kuyruk ya da `klip.bat`) ekran kaydı açılmaz.
    - Maç ortasında açılırsa yarım round'a çapa yazılmaz; kayıt sonraki round'dan geçerli olur.
-3. Maç bitince demoyu indir ve arayüzde aç. O maçın canlı kaydı varsa "Klipler" bölümünde **Canlı kayıt bulundu**
+3. Maç bitince demoyu indir. `canli.bat` açıksa demo İndirilenler'e (ya da `demo_klasorleri`) düştükten en geç
+   ~30 sn sonra en iyi anlar **kendiliğinden** kayıttan kesilir (CS2 açılmaz); kesilen demo oturum dosyasına yazılır,
+   tekrar kesilmez. Elle de yapılabilir: demoyu arayüzde aç. O maçın canlı kaydı varsa "Klipler" bölümünde **Canlı kayıt bulundu**
    yazar ve düğme **Kayıttan kes** olur: en iyi anlar CS2 açılmadan kayıttan kesilip `klipler/` klasörüne yazılır
    (FACEIT açık kalabilir). Kayıt yoksa düğme eskisi gibi CS2 ile kaydeder. Başka bir oyuncunun anları her zaman
    CS2 ile kaydedilir (canlı kayıt yalnız senin gözünden). Komut satırından: `canli.bat kes <demo> [--en-iyi 3]`.

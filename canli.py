@@ -43,6 +43,7 @@ KALITE = ["-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", "
 DURDURMA_GECIKMESI = 8  # maç bitince son kill'in sonrası da girsin
 SESSIZLIK_SN = 60  # bu kadar süre GSI gelmezse (CS2 kapandı/çöktü) kayıt durur
 BEKCI_SN = 3  # ffmpeg'in kendiliğinden kapanıp kapanmadığına bu aralıkla bakılır
+TARAMA_SN = 30  # demo klasörlerine yeni demo için bu aralıkla bakılır (otomatik kesim)
 GSI_GECIKME = 0.1  # cfg'deki buffer: olay bu kadar geç gelir
 UYUM_ESIGI = 2.0  # demo ile kayıt arasındaki round süresi farkının ortancası (sn); üstü başka maç sayılır
 SURUM = 1
@@ -284,7 +285,17 @@ def izle(cfg: dict, ffmpeg: Path, csgo_dir: Path, sure: float = 0) -> None:
                 return
 
     threading.Thread(target=bekci, daemon=True).start()
+    demo_bekcisi = DemoBekcisi(cfg, ffmpeg)
+
+    def demo_tara() -> None:
+        while not (sure and time.time() - baslangic > sure):
+            demo_bekcisi.tara()
+            time.sleep(TARAMA_SN)
+
+    threading.Thread(target=demo_tara, daemon=True).start()
     print(f"CS2 bekleniyor (GSI: 127.0.0.1:{cfg['canli_port']}). Çıkmak için Ctrl+C.")
+    print("Yeni demo inince ({}) maçın kaydı varsa klipler kendiliğinden kesilir.".format(
+        ", ".join(str(k) for k in demo_bekcisi.klasorler)))
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -445,6 +456,66 @@ def kes(demo_yolu: Path, cfg: dict, ffmpeg: Path, oturum_dosyasi: Path | None = 
         yazilan.append(join_parts(parcalar, hedef, ffmpeg))
         print(f"  -> {hedef.name} (kayıttan kesildi)")  # arayüz yazılan klipleri '->' ile sayar
     return yazilan
+
+
+class DemoBekcisi:
+    """canli izle açıkken demo klasörlerine bakar: yeni bir demonun canlı kaydı varsa klipleri ondan keser.
+
+    Her demoya bir kez bakılır (dosya değişirse yeniden). Kesilen demolar oturum dosyasına yazılır
+    (`kesilen_demolar`): canli.bat yeniden açılınca aynı demo tekrar kesilmez. Kaydı süren maça dokunulmaz.
+    """
+
+    def __init__(self, cfg: dict, ffmpeg: Path, kesici=None, eslestir=None, saat=time.time):
+        self.cfg, self.ffmpeg, self.saat = cfg, ffmpeg, saat
+        self.kesici = kesici or kes
+        self.eslestir = eslestir or eslesen_kayit
+        self.klasorler = otomatik.izlenen_klasorler(cfg)
+        self.kayit_klasoru = Path(cfg["canli_klasoru"])
+        self.bakilan: dict[str, float] = {}  # demo id -> bakıldığı andaki dosya zamanı
+
+    def tara(self) -> list[Path]:
+        """Bir tarama: kesilen klipleri döner. Hata olursa yazar ve sürer (izleme durmasın)."""
+        yazilan: list[Path] = []
+        for did, demo in otomatik.demo_bul(self.klasorler).items():
+            try:
+                mtime = demo.stat().st_mtime
+            except OSError:
+                continue
+            if self.bakilan.get(did) == mtime or self.saat() - mtime < otomatik.KARARLI_SN:
+                continue  # bakıldı ya da hâlâ iniyor
+            try:
+                yazilan += self._isle(did, demo)
+                self.bakilan[did] = mtime
+            except _KayitSuruyor:
+                pass  # maç hâlâ kaydediliyor: sonraki taramada
+            except BaseException as e:  # noqa: BLE001 — tek demo hatası (demoparser panic dahil) izlemeyi durdurmasın
+                if isinstance(e, KeyboardInterrupt):
+                    raise
+                print(f"  ! {demo.name}: otomatik kesilemedi: {e}")
+                self.bakilan[did] = mtime
+        return yazilan
+
+    def _isle(self, did: str, demo: Path) -> list[Path]:
+        eslesme = self.eslestir(demo, self.kayit_klasoru)
+        if eslesme is None:
+            return []
+        oturum = oturum_oku(eslesme["kayit"]) or {}
+        if oturum.get("bitis") is None:
+            raise _KayitSuruyor
+        if did in oturum.get("kesilen_demolar", []):
+            return []
+        print()
+        print(f"Yeni demo: {demo.name} — {eslesme['video']} kaydından en iyi anlar kesiliyor (CS2 açılmaz)")
+        yazilan = self.kesici(demo, self.cfg, self.ffmpeg, eslesme["kayit"])
+        oturum = oturum_oku(eslesme["kayit"]) or oturum  # kesim sırasında başlangıç saati yazılmış olabilir
+        oturum["kesilen_demolar"] = [*oturum.get("kesilen_demolar", []), did]
+        oturum_yaz(eslesme["kayit"], oturum)
+        print(f"{len(yazilan)} yeni klip: {Path(self.cfg['cikti_klasoru']).resolve()}")
+        return yazilan
+
+
+class _KayitSuruyor(Exception):
+    pass
 
 
 def main() -> None:

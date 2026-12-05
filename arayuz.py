@@ -298,8 +298,10 @@ class App:
             return cached[1]
         try:
             found = canli.eslesen_kayit(demo, folder)
-        except Exception:  # noqa: BLE001 — eşleme bozulursa kayıt yine CS2 ile yapılabilsin
-            found = None
+        except BaseException as e:  # noqa: BLE001 — demoparser bozuk demoda panic atar (BaseException)
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            found = None  # eşleme bozulursa kayıt yine CS2 ile yapılabilsin
         info = None if found is None else {
             "kayit": found["kayit"].name, "video": found["video"], "roundlar": found["roundlar"], "fark": found["fark"],
             "dosya": str(found["kayit"])}

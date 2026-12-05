@@ -300,3 +300,67 @@ def test_eslesen_kayit_video_dosyasi_olan_oturumu_bulur(tmp_path, monkeypatch):
     (tmp_path / "a.mkv").write_bytes(b"v")
     bulunan = canli.eslesen_kayit(tmp_path / "d.dem", tmp_path)
     assert bulunan["kayit"] == tmp_path / "a.json" and bulunan["video"] == "a.mkv" and bulunan["roundlar"] == 3
+
+
+# --- otomatik kesim: canli izle açıkken yeni demo inince ---
+
+def bekci(tmp_path, eslesme, kesilen):
+    indirilenler = tmp_path / "indirilenler"
+    indirilenler.mkdir(exist_ok=True)
+    cfg = {"demo_klasorleri": [str(indirilenler)], "canli_klasoru": str(tmp_path / "kayitlar"),
+           "cikti_klasoru": str(tmp_path / "klipler")}
+
+    def kesici(demo, cfg, ffmpeg, kayit):
+        kesilen.append((demo.name, kayit))
+        return [tmp_path / "klipler" / "x_R01.mp4"]
+
+    return canli.DemoBekcisi(cfg, Path("ffmpeg"), kesici=kesici, eslestir=lambda d, k: eslesme(d),
+                             saat=lambda: time.time() + 60), indirilenler  # dosyalar inmeyi bitirmiş sayılır
+
+
+def test_demo_bekcisi_yeni_demoyu_eslesen_kayittan_bir_kez_keser(tmp_path):
+    kayit = tmp_path / "a.json"
+    canli.oturum_yaz(kayit, oturum())  # bitis dolu: kayıt bitmiş
+    kesilen = []
+    b, indirilenler = bekci(tmp_path, lambda d: {"kayit": kayit, "video": "a.mkv"}, kesilen)
+    (indirilenler / "1-abc-1-1.dem.zst").write_bytes(b"z")
+    assert len(b.tara()) == 1 and kesilen == [("1-abc-1-1.dem.zst", kayit)]
+    assert canli.oturum_oku(kayit)["kesilen_demolar"] == ["1-abc-1-1"]
+    b.tara()
+    assert len(kesilen) == 1  # aynı demo tekrar kesilmez
+    b2, _ = bekci(tmp_path, lambda d: {"kayit": kayit, "video": "a.mkv"}, kesilen)
+    b2.tara()
+    assert len(kesilen) == 1  # canli.bat yeniden açılınca da (oturumda yazılı)
+
+
+def test_demo_bekcisi_inmekte_olan_ve_kaydi_suren_maca_dokunmaz(tmp_path):
+    kayit = tmp_path / "a.json"
+    canli.oturum_yaz(kayit, oturum(bitis=None))  # maç hâlâ kaydediliyor
+    kesilen = []
+    b, indirilenler = bekci(tmp_path, lambda d: {"kayit": kayit, "video": "a.mkv"}, kesilen)
+    demo = indirilenler / "1-abc-1-1.dem"
+    demo.write_bytes(b"d")
+    b.saat = lambda: demo.stat().st_mtime + 1  # yeni yazıldı: indirme bitmemiş olabilir
+    assert b.tara() == [] and kesilen == []
+    b.saat = lambda: demo.stat().st_mtime + 60
+    assert b.tara() == [] and kesilen == []  # kayıt bitmemiş: beklenir
+    o = canli.oturum_oku(kayit)
+    o["bitis"] = 900.0
+    canli.oturum_yaz(kayit, o)
+    assert len(b.tara()) == 1  # kayıt bitince sonraki taramada kesilir
+
+
+def test_demo_bekcisi_eslesme_yoksa_ya_da_hata_olursa_surer(tmp_path, capsys):
+    kesilen = []
+    b, indirilenler = bekci(tmp_path, lambda d: None, kesilen)
+    (indirilenler / "1-abc-1-1.dem").write_bytes(b"d")
+    assert b.tara() == [] and kesilen == []
+
+    def bozuk(d):
+        raise ValueError("demo okunamadı")
+
+    (tmp_path / "b").mkdir()
+    b2, ind2 = bekci(tmp_path / "b", bozuk, kesilen)
+    (ind2 / "1-def-1-1.dem").write_bytes(b"d")
+    assert b2.tara() == []
+    assert "otomatik kesilemedi: demo okunamadı" in capsys.readouterr().out
