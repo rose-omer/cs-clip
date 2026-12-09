@@ -79,7 +79,8 @@ def oyun_pid(ad: str = OYUN) -> int | None:
 # --- WASAPI (ctypes; yalnız Windows) ---
 
 class _GUID(ctypes.Structure):
-    _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+    # Sabit genişlik: wintypes.DWORD Linux'ta 8 bayttır; GUID her yerde 16 bayt olmalı.
+    _fields_ = [("Data1", ctypes.c_uint32), ("Data2", ctypes.c_uint16), ("Data3", ctypes.c_uint16),
                 ("Data4", ctypes.c_ubyte * 8)]
 
     @classmethod
